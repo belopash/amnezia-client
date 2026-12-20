@@ -25,6 +25,7 @@
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QNetworkInterface>
+#include <QProcess>
 #include <QScopeGuard>
 #include <QUrl>
 
@@ -427,6 +428,7 @@ bool WindowsSplitTunnel::start(int inetAdapterIndex, int vpnAdapterIndex) {
                    << inetAdapterIndex << "VPN adapter:" << vpnAdapterIndex;
     return false;
   }
+  int resolvedVpnAdapterIndex = 0;
   {
     std::lock_guard<std::mutex> lock(m_mutex);
     auto ok = DeviceIoControl(m_driver, IOCTL_REGISTER_IP_ADDRESSES, &config[0],
@@ -439,7 +441,9 @@ bool WindowsSplitTunnel::start(int inetAdapterIndex, int vpnAdapterIndex) {
     m_inetAdapterIndex = inetAdapterIndex;
     m_vpnAdapterIndex =
         vpnAdapterIndex == 0 ? WindowsCommons::VPNAdapterIndex() : vpnAdapterIndex;
+    resolvedVpnAdapterIndex = m_vpnAdapterIndex;
     m_lastIpConfig = std::move(config);
+
     if (m_ipChangeHandle == nullptr) {
       DWORD notifyRes = NotifyUnicastIpAddressChange(
           AF_UNSPEC, &WindowsSplitTunnel::onIpAddressChanged, this, FALSE,
@@ -449,6 +453,23 @@ bool WindowsSplitTunnel::start(int inetAdapterIndex, int vpnAdapterIndex) {
                          << notifyRes;
         m_ipChangeHandle = nullptr;
       }
+    }
+  }
+
+  // Disable IPv6 WeakHostSend on the VPN tunnel interface so split-tunneled
+  // apps bound to the physical adapter's global IPv6 route out the physical
+  // adapter instead of falling into the ::/0 tunnel.
+  if (resolvedVpnAdapterIndex > 0) {
+    int netshRes = QProcess::execute(
+        "netsh", {"interface", "ipv6", "set", "interface",
+                  QString("interface=%1").arg(resolvedVpnAdapterIndex),
+                  "weakhostsend=disabled", "store=active"});
+    if (netshRes != 0) {
+      logger.warning() << "Failed to disable IPv6 WeakHostSend via netsh for adapter"
+                       << resolvedVpnAdapterIndex << "exit code:" << netshRes;
+    } else {
+      logger.debug() << "Disabled IPv6 WeakHostSend via netsh for adapter"
+                     << resolvedVpnAdapterIndex;
     }
   }
   logger.debug() << "New Network Config Applied || new State:" << stateString();
