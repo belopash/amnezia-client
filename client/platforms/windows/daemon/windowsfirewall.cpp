@@ -798,9 +798,23 @@ bool WindowsFirewall::allowDHCPTraffic(uint8_t weight, const QString& title) {
 // Neighbor Solicitation/Advertisement, Redirect) so physical adapters retain
 // global IPv6 addresses when the kill switch is active.
 bool WindowsFirewall::allowNdpTraffic(uint8_t weight, const QString& title) {
-  auto addNdpFilter = [&](const GUID& layerKey, uint16_t icmpType,
-                          const QString& desc) -> bool {
-    FWPM_FILTER_CONDITION0 conds[2];
+  struct NdpRule {
+    const GUID& layer;
+    uint16_t icmpType;
+    const char* desc;
+  };
+  const NdpRule rules[] = {
+      {FWPM_LAYER_ALE_AUTH_CONNECT_V6, 133, "Allow outbound ICMPv6 RS"},
+      {FWPM_LAYER_ALE_AUTH_CONNECT_V6, 135, "Allow outbound ICMPv6 NS"},
+      {FWPM_LAYER_ALE_AUTH_CONNECT_V6, 136, "Allow outbound ICMPv6 NA"},
+      {FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, 134, "Allow inbound ICMPv6 RA"},
+      {FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, 135, "Allow inbound ICMPv6 NS"},
+      {FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, 136, "Allow inbound ICMPv6 NA"},
+      {FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, 137, "Allow inbound ICMPv6 Redirect"},
+  };
+
+  for (const auto& rule : rules) {
+    FWPM_FILTER_CONDITION0 conds[2] = {};
     conds[0].fieldKey = FWPM_CONDITION_IP_PROTOCOL;
     conds[0].matchType = FWP_MATCH_EQUAL;
     conds[0].conditionValue.type = FWP_UINT8;
@@ -809,37 +823,21 @@ bool WindowsFirewall::allowNdpTraffic(uint8_t weight, const QString& title) {
     conds[1].fieldKey = FWPM_CONDITION_ICMP_TYPE;
     conds[1].matchType = FWP_MATCH_EQUAL;
     conds[1].conditionValue.type = FWP_UINT16;
-    conds[1].conditionValue.uint16 = icmpType;
+    conds[1].conditionValue.uint16 = rule.icmpType;
 
-    FWPM_FILTER0 filter;
-    memset(&filter, 0, sizeof(filter));
+    FWPM_FILTER0 filter = {};
     filter.filterCondition = conds;
     filter.numFilterConditions = 2;
     filter.action.type = FWP_ACTION_PERMIT;
     filter.weight.type = FWP_UINT8;
     filter.weight.uint8 = weight;
     filter.subLayerKey = ST_FW_WINFW_BASELINE_SUBLAYER_KEY;
-    filter.layerKey = layerKey;
+    filter.layerKey = rule.layer;
 
-    return enableFilter(&filter, title, desc);
-  };
-
-  // Outbound: Router Solicitation (133), Neighbor Solicitation (135), Neighbor Advertisement (136)
-  if (!addNdpFilter(FWPM_LAYER_ALE_AUTH_CONNECT_V6, 133, "Allow outbound ICMPv6 RS") ||
-      !addNdpFilter(FWPM_LAYER_ALE_AUTH_CONNECT_V6, 135, "Allow outbound ICMPv6 NS") ||
-      !addNdpFilter(FWPM_LAYER_ALE_AUTH_CONNECT_V6, 136, "Allow outbound ICMPv6 NA")) {
-    return false;
+    if (!enableFilter(&filter, title, rule.desc)) {
+      return false;
+    }
   }
-
-  // Inbound: Router Advertisement (134), Neighbor Solicitation (135),
-  // Neighbor Advertisement (136), Redirect (137)
-  if (!addNdpFilter(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, 134, "Allow inbound ICMPv6 RA") ||
-      !addNdpFilter(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, 135, "Allow inbound ICMPv6 NS") ||
-      !addNdpFilter(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, 136, "Allow inbound ICMPv6 NA") ||
-      !addNdpFilter(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, 137, "Allow inbound ICMPv6 Redirect")) {
-    return false;
-  }
-
   return true;
 }
 

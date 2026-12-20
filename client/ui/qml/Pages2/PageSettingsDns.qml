@@ -116,9 +116,8 @@ PageType {
                     primaryDns.textField.text = SettingsController.primaryDns
                     SettingsController.secondaryDns = "1.0.0.1"
                     secondaryDns.textField.text = SettingsController.secondaryDns
-                    if (ConnectionController.isConnected) {
+                    if (ConnectionController.reconnectIfConnected()) {
                         PageController.showNotificationMessage(qsTr("Settings reset, reconnecting..."))
-                        ConnectionController.reconnectIfConnected()
                     } else {
                         PageController.showNotificationMessage(qsTr("Settings have been reset"))
                     }
@@ -154,9 +153,8 @@ PageType {
                     SettingsController.secondaryDns = secondaryDns.textField.text
                     changed = true
                 }
-                if (changed && ConnectionController.isConnected) {
+                if (changed && ConnectionController.reconnectIfConnected()) {
                     PageController.showNotificationMessage(qsTr("Settings saved, reconnecting..."))
-                    ConnectionController.reconnectIfConnected()
                 } else {
                     PageController.showNotificationMessage(qsTr("Settings saved"))
                 }

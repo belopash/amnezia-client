@@ -49,16 +49,14 @@ void ConnectionUiController::closeConnection()
     m_connectionController->closeConnection();
 }
 
-void ConnectionUiController::reconnectIfConnected()
+bool ConnectionUiController::reconnectIfConnected()
 {
-    if (!isConnected() && !isConnectionInProgress()) {
-        return;
-    }
-    if (m_pendingReconnect) {
-        return;
+    if (m_pendingReconnect || (!isConnected() && !isConnectionInProgress())) {
+        return false;
     }
     m_pendingReconnect = true;
     m_connectionController->closeConnection();
+    return true;
 }
 
 ErrorCode ConnectionUiController::getLastConnectionError()

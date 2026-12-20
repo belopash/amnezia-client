@@ -20,17 +20,11 @@ import "../Components"
 PageType {
     id: root
 
-    property bool pageEnabled: true
     property bool settingsChanged: false
 
-    Component.onCompleted: {
-        root.pageEnabled = true
-    }
-
     Component.onDestruction: {
-        if (root.settingsChanged && ConnectionController.isConnected) {
+        if (root.settingsChanged && ConnectionController.reconnectIfConnected()) {
             PageController.showNotificationMessage(qsTr("Reconnecting to apply settings..."))
-            ConnectionController.reconnectIfConnected()
         }
     }
 
@@ -88,8 +82,6 @@ PageType {
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16
 
-                enabled: root.pageEnabled
-
                 text: qsTr("App split tunneling")
 
                 onClicked: {
@@ -119,7 +111,7 @@ PageType {
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16
 
-                enabled: (Qt.platform.os === "android") && root.pageEnabled
+                enabled: Qt.platform.os === "android"
 
                 model: root.routeModes.map(function(mode) { return mode.segmentName })
                 currentIndex: root.routeModeIndex
@@ -159,15 +151,13 @@ PageType {
 
                 text: qsTr("Only \"Apps from the list should not have access via VPN\" mode is available on Windows")
 
-                visible: (Qt.platform.os === "windows") && root.pageEnabled
+                visible: Qt.platform.os === "windows"
             }
         }
 
         delegate: Item {
             width: listView.width
             implicitHeight: appItem.implicitHeight
-
-            enabled: root.pageEnabled
 
             ListItemType {
                 id: appItem
@@ -218,8 +208,6 @@ PageType {
             anchors.topMargin: 24
             anchors.leftMargin: 16
             anchors.rightMargin: 16
-
-            enabled: root.pageEnabled
 
             textField.placeholderText: qsTr("application name")
             buttonImageSource: "qrc:/images/controls/plus.svg"

@@ -35,9 +35,8 @@ PageType {
     }
 
     Component.onDestruction: {
-        if (root.settingsChanged && ConnectionController.isConnected) {
+        if (root.settingsChanged && ConnectionController.reconnectIfConnected()) {
             PageController.showNotificationMessage(qsTr("Reconnecting to apply settings..."))
-            ConnectionController.reconnectIfConnected()
         }
     }
 
