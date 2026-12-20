@@ -89,7 +89,7 @@ class WindowsSplitTunnel final {
   std::vector<uint8_t> generateProcessBlob();
 
   [[nodiscard]] bool getAddress(int adapterIndex, IN_ADDR* out_ipv4,
-                                IN6_ADDR* out_ipv6);
+                                IN6_ADDR* out_ipv6, bool isTunnel);
   // Collects info about an Opened Process
 
   // Converts a path to a Dos Path:

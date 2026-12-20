@@ -490,45 +490,74 @@ std::vector<std::byte> WindowsSplitTunnel::generateIPConfiguration(
   }
   // Always the VPN
   if (!getAddress(vpnAdapterIndex, &config->TunnelIpv4,
-                  &config->TunnelIpv6)) {
+                  &config->TunnelIpv6, true)) {
     return {};
   }
   // 2nd best route is usually the internet adapter
   if (!getAddress(inetAdapterIndex, &config->InternetIpv4,
-                  &config->InternetIpv6)) {
+                  &config->InternetIpv6, false)) {
     return {};
   };
   return out;
 }
 bool WindowsSplitTunnel::getAddress(int adapterIndex, IN_ADDR* out_ipv4,
-                                    IN6_ADDR* out_ipv6) {
+                                    IN6_ADDR* out_ipv6, bool isTunnel) {
+  std::memset(out_ipv4, 0x00, sizeof(IN_ADDR));
+  std::memset(out_ipv6, 0x00, sizeof(IN6_ADDR));
+
   QNetworkInterface target =
       QNetworkInterface::interfaceFromIndex(adapterIndex);
-  logger.debug() << "Getting adapter info for:" << target.humanReadableName();
+  logger.debug() << "Getting adapter info for:" << target.humanReadableName()
+                 << "(isTunnel:" << isTunnel << ")";
 
-  auto get = [&target](QAbstractSocket::NetworkLayerProtocol protocol) {
-    for (auto address : target.addressEntries()) {
-      if (address.ip().protocol() != protocol) {
+  QHostAddress chosenIpv4;
+  QHostAddress chosenIpv6;
+
+  for (const auto& entry : target.addressEntries()) {
+    const QHostAddress ip = entry.ip();
+    if (ip.isNull() || ip.isLoopback() || ip.isMulticast()) {
+      continue;
+    }
+
+    if (ip.protocol() == QAbstractSocket::IPv4Protocol) {
+      if (chosenIpv4.isNull() ||
+          (chosenIpv4.isLinkLocal() && !ip.isLinkLocal())) {
+        chosenIpv4 = ip;
+      }
+    } else if (ip.protocol() == QAbstractSocket::IPv6Protocol) {
+      // Never register link-local IPv6 (fe80::/10) with the split-tunnel driver:
+      // rewriting wildcard [::] binds to a link-local address causes WSAEADDRNOTAVAIL (10049)
+      // on dual-stack/global UDP sockets (e.g. STUN).
+      if (ip.isLinkLocal()) {
         continue;
       }
-      return address.ip().toString().toStdWString();
+      // For the physical internet adapter, only use a globally routable IPv6 address.
+      // For the VPN tunnel adapter, ULA (e.g. fd58:baa6:dead::1) is expected.
+      if (!isTunnel && (ip.isUniqueLocalUnicast() || ip.isSiteLocal())) {
+        continue;
+      }
+      if (chosenIpv6.isNull()) {
+        chosenIpv6 = ip;
+      }
     }
-    return std::wstring{};
-  };
-  auto ipv4 = get(QAbstractSocket::IPv4Protocol);
-  auto ipv6 = get(QAbstractSocket::IPv6Protocol);
+  }
 
-  if (InetPtonW(AF_INET, ipv4.c_str(), out_ipv4) != 1) {
-    logger.debug() << "Ipv4 Conversation error" << WSAGetLastError();
+  if (chosenIpv4.isNull()) {
+    logger.debug() << "No valid IPv4 address found for adapter" << adapterIndex;
     return false;
   }
-  if (ipv6.empty()) {
-    std::memset(out_ipv6, 0x00, sizeof(IN6_ADDR));
-    return true;
+
+  out_ipv4->S_un.S_addr = htonl(chosenIpv4.toIPv4Address());
+  logger.debug() << "Selected IPv4:" << chosenIpv4.toString();
+
+  if (!chosenIpv6.isNull()) {
+    const Q_IPV6ADDR v6 = chosenIpv6.toIPv6Address();
+    std::memcpy(out_ipv6->u.Byte, v6.c, sizeof(v6.c));
+    logger.debug() << "Selected IPv6:" << chosenIpv6.toString();
+  } else {
+    logger.debug() << "No routable IPv6 address found for adapter" << adapterIndex;
   }
-  if (InetPtonW(AF_INET6, ipv6.c_str(), out_ipv6) != 1) {
-    logger.debug() << "Ipv6 Conversation error" << WSAGetLastError();
-  }
+
   return true;
 }
 

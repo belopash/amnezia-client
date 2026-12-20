@@ -213,6 +213,7 @@ bool WindowsFirewall::enableInterface(int vpnAdapterIndex) {
   FW_OK(allowTrafficOfAdapter(vpnAdapterIndex, MED_WEIGHT,
                                   "Allow usage of VPN Adapter"));
   FW_OK(allowDHCPTraffic(MED_WEIGHT, "Allow DHCP Traffic"));
+  FW_OK(allowNdpTraffic(MED_WEIGHT, "Allow IPv6 NDP Traffic"));
   FW_OK(allowHyperVTraffic(MAX_WEIGHT, "Allow Hyper-V Traffic"));
   FW_OK(allowTrafficForAppOnAll(getCurrentPath(), MAX_WEIGHT,
                                 "Allow all for AmneziaVPN.exe"));
@@ -724,10 +725,9 @@ bool WindowsFirewall::allowDHCPTraffic(uint8_t weight, const QString& title) {
     }
   }
 
-  // Allow outbound DHCPv6
+  // Allow outbound DHCPv6 (RFC 8415: client UDP 546 -> server UDP 547)
   {
     FWPM_FILTER_CONDITION0 conds[3];
-    // Condition: Request must be targeting the TUN interface
     conds[0].fieldKey = FWPM_CONDITION_IP_PROTOCOL;
     conds[0].matchType = FWP_MATCH_EQUAL;
     conds[0].conditionValue.type = FWP_UINT8;
@@ -736,12 +736,12 @@ bool WindowsFirewall::allowDHCPTraffic(uint8_t weight, const QString& title) {
     conds[1].fieldKey = FWPM_CONDITION_IP_LOCAL_PORT;
     conds[1].matchType = FWP_MATCH_EQUAL;
     conds[1].conditionValue.type = FWP_UINT16;
-    conds[1].conditionValue.uint16 = (68);
+    conds[1].conditionValue.uint16 = (546);
 
     conds[2].fieldKey = FWPM_CONDITION_IP_REMOTE_PORT;
     conds[2].matchType = FWP_MATCH_EQUAL;
     conds[2].conditionValue.type = FWP_UINT16;
-    conds[2].conditionValue.uint16 = 67;
+    conds[2].conditionValue.uint16 = (547);
 
     // Assemble the Filter base
     FWPM_FILTER0 filter;
@@ -759,7 +759,7 @@ bool WindowsFirewall::allowDHCPTraffic(uint8_t weight, const QString& title) {
     }
   }
 
-  // Allow inbound DHCPv6
+  // Allow inbound DHCPv6 (RFC 8415: server UDP 547 -> client UDP 546)
   {
     FWPM_FILTER_CONDITION0 conds[3];
     conds[0].fieldKey = FWPM_CONDITION_IP_PROTOCOL;
@@ -770,12 +770,12 @@ bool WindowsFirewall::allowDHCPTraffic(uint8_t weight, const QString& title) {
     conds[1].fieldKey = FWPM_CONDITION_IP_LOCAL_PORT;
     conds[1].matchType = FWP_MATCH_EQUAL;
     conds[1].conditionValue.type = FWP_UINT16;
-    conds[1].conditionValue.uint16 = (68);
+    conds[1].conditionValue.uint16 = (546);
 
     conds[2].fieldKey = FWPM_CONDITION_IP_REMOTE_PORT;
     conds[2].matchType = FWP_MATCH_EQUAL;
     conds[2].conditionValue.type = FWP_UINT16;
-    conds[2].conditionValue.uint16 = 67;
+    conds[2].conditionValue.uint16 = (547);
 
     // Assemble the Filter base
     FWPM_FILTER0 filter;
@@ -791,6 +791,55 @@ bool WindowsFirewall::allowDHCPTraffic(uint8_t weight, const QString& title) {
       return false;
     }
   }
+  return true;
+}
+
+// Allows IPv6 Neighbor Discovery Protocol (SLAAC Router Solicitation/Advertisement,
+// Neighbor Solicitation/Advertisement, Redirect) so physical adapters retain
+// global IPv6 addresses when the kill switch is active.
+bool WindowsFirewall::allowNdpTraffic(uint8_t weight, const QString& title) {
+  auto addNdpFilter = [&](const GUID& layerKey, uint16_t icmpType,
+                          const QString& desc) -> bool {
+    FWPM_FILTER_CONDITION0 conds[2];
+    conds[0].fieldKey = FWPM_CONDITION_IP_PROTOCOL;
+    conds[0].matchType = FWP_MATCH_EQUAL;
+    conds[0].conditionValue.type = FWP_UINT8;
+    conds[0].conditionValue.uint8 = IPPROTO_ICMPV6;
+
+    conds[1].fieldKey = FWPM_CONDITION_ICMP_TYPE;
+    conds[1].matchType = FWP_MATCH_EQUAL;
+    conds[1].conditionValue.type = FWP_UINT16;
+    conds[1].conditionValue.uint16 = icmpType;
+
+    FWPM_FILTER0 filter;
+    memset(&filter, 0, sizeof(filter));
+    filter.filterCondition = conds;
+    filter.numFilterConditions = 2;
+    filter.action.type = FWP_ACTION_PERMIT;
+    filter.weight.type = FWP_UINT8;
+    filter.weight.uint8 = weight;
+    filter.subLayerKey = ST_FW_WINFW_BASELINE_SUBLAYER_KEY;
+    filter.layerKey = layerKey;
+
+    return enableFilter(&filter, title, desc);
+  };
+
+  // Outbound: Router Solicitation (133), Neighbor Solicitation (135), Neighbor Advertisement (136)
+  if (!addNdpFilter(FWPM_LAYER_ALE_AUTH_CONNECT_V6, 133, "Allow outbound ICMPv6 RS") ||
+      !addNdpFilter(FWPM_LAYER_ALE_AUTH_CONNECT_V6, 135, "Allow outbound ICMPv6 NS") ||
+      !addNdpFilter(FWPM_LAYER_ALE_AUTH_CONNECT_V6, 136, "Allow outbound ICMPv6 NA")) {
+    return false;
+  }
+
+  // Inbound: Router Advertisement (134), Neighbor Solicitation (135),
+  // Neighbor Advertisement (136), Redirect (137)
+  if (!addNdpFilter(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, 134, "Allow inbound ICMPv6 RA") ||
+      !addNdpFilter(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, 135, "Allow inbound ICMPv6 NS") ||
+      !addNdpFilter(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, 136, "Allow inbound ICMPv6 NA") ||
+      !addNdpFilter(FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, 137, "Allow inbound ICMPv6 Redirect")) {
+    return false;
+  }
+
   return true;
 }
 

@@ -68,6 +68,7 @@ class WindowsFirewall final : public QObject {
   bool allowTrafficOfAdapter(int networkAdapter, uint8_t weight,
                              const QString& title);
   bool allowDHCPTraffic(uint8_t weight, const QString& title);
+  bool allowNdpTraffic(uint8_t weight, const QString& title);
   bool allowHyperVTraffic(uint8_t weight, const QString& title);
   bool allowLoopbackTraffic(uint8_t weight, const QString& title);
 
