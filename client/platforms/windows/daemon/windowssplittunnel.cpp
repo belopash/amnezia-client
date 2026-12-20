@@ -298,19 +298,13 @@ WindowsSplitTunnel::~WindowsSplitTunnel() {
 
 void WindowsSplitTunnel::stopIpChangeMonitor() {
   HANDLE ipChangeToCancel = nullptr;
-  HANDLE ipInterfaceToCancel = nullptr;
   {
     std::lock_guard<std::mutex> lock(m_mutex);
     ipChangeToCancel = m_ipChangeHandle;
     m_ipChangeHandle = nullptr;
-    ipInterfaceToCancel = m_ipInterfaceChangeHandle;
-    m_ipInterfaceChangeHandle = nullptr;
   }
   if (ipChangeToCancel != nullptr) {
     CancelMibChangeNotify2(ipChangeToCancel);
-  }
-  if (ipInterfaceToCancel != nullptr) {
-    CancelMibChangeNotify2(ipInterfaceToCancel);
   }
 }
 
@@ -334,50 +328,13 @@ VOID WINAPI WindowsSplitTunnel::onIpAddressChanged(
 }
 
 // static
-VOID WINAPI WindowsSplitTunnel::onIpInterfaceChanged(
-    PVOID callerContext, PMIB_IPINTERFACE_ROW row,
-    MIB_NOTIFICATION_TYPE notificationType) {
-  if (notificationType == MibDeleteInstance || row == nullptr) {
-    return;
-  }
-  if (row->Family != AF_INET6 || !row->WeakHostSend) {
-    return;
-  }
-  auto* self = reinterpret_cast<WindowsSplitTunnel*>(callerContext);
-  if (self == nullptr) {
-    return;
-  }
-  const auto ifIdx = static_cast<int>(row->InterfaceIndex);
-  {
-    std::lock_guard<std::mutex> lock(self->m_mutex);
-    if (ifIdx != self->m_inetAdapterIndex && ifIdx != self->m_vpnAdapterIndex) {
-      return;
-    }
-  }
-  scheduleEnsureIpv6StrongHost(ifIdx);
-}
-
-// static
-void WindowsSplitTunnel::ensureIpv6StrongHost(int adapterIndex, bool force) {
+void WindowsSplitTunnel::ensureIpv6StrongHost(int adapterIndex) {
   if (adapterIndex <= 0) {
-    return;
-  }
-  MIB_IPINTERFACE_ROW row = {};
-  InitializeIpInterfaceEntry(&row);
-  row.InterfaceLuid.Value = 0;
-  row.Family = AF_INET6;
-  row.InterfaceIndex = static_cast<NET_IFINDEX>(adapterIndex);
-  DWORD err = GetIpInterfaceEntry(&row);
-  logger.debug() << "ensureIpv6StrongHost adapter:" << adapterIndex
-                 << "force:" << force << "err:" << err
-                 << "weakHostSend:" << static_cast<int>(row.WeakHostSend);
-  if (!force && err == NO_ERROR && !row.WeakHostSend) {
     return;
   }
   int netshRes = QProcess::execute(
       "netsh", {"interface", "ipv6", "set", "interface",
-                QString("interface=%1").arg(adapterIndex),
-                "weakhostsend=disabled", "store=active"});
+                QString::number(adapterIndex), "weakhostsend=disabled"});
   if (netshRes != 0) {
     logger.warning() << "Failed to disable IPv6 WeakHostSend via netsh for adapter"
                      << adapterIndex << "exit code:" << netshRes;
@@ -388,14 +345,13 @@ void WindowsSplitTunnel::ensureIpv6StrongHost(int adapterIndex, bool force) {
 }
 
 // static
-void WindowsSplitTunnel::scheduleEnsureIpv6StrongHost(int adapterIndex,
-                                                      bool force) {
+void WindowsSplitTunnel::scheduleEnsureIpv6StrongHost(int adapterIndex) {
   if (adapterIndex <= 0) {
     return;
   }
   if (auto* app = QCoreApplication::instance()) {
     QMetaObject::invokeMethod(
-        app, [adapterIndex, force]() { ensureIpv6StrongHost(adapterIndex, force); },
+        app, [adapterIndex]() { ensureIpv6StrongHost(adapterIndex); },
         Qt::QueuedConnection);
   } else {
     logger.warning() << "scheduleEnsureIpv6StrongHost: no QCoreApplication instance";
@@ -539,31 +495,21 @@ bool WindowsSplitTunnel::start(int inetAdapterIndex, int vpnAdapterIndex) {
         m_ipChangeHandle = nullptr;
       }
     }
-    if (m_ipInterfaceChangeHandle == nullptr) {
-      DWORD notifyRes = NotifyIpInterfaceChange(
-          AF_INET6, &WindowsSplitTunnel::onIpInterfaceChanged, this, FALSE,
-          &m_ipInterfaceChangeHandle);
-      if (notifyRes != NO_ERROR) {
-        logger.warning() << "Failed to register IPv6 interface change monitor:"
-                         << notifyRes;
-        m_ipInterfaceChangeHandle = nullptr;
-      }
-    }
   }
 
   // Disable IPv6 WeakHostSend on both VPN and physical internet interfaces
   // (matching IPv4 strong-host behavior) so split-tunneled apps bound to the
   // physical adapter's global IPv6 route out the physical adapter.
-  ensureIpv6StrongHost(resolvedVpnAdapterIndex, true);
-  ensureIpv6StrongHost(inetAdapterIndex, true);
+  ensureIpv6StrongHost(resolvedVpnAdapterIndex);
+  ensureIpv6StrongHost(inetAdapterIndex);
   if (auto* app = QCoreApplication::instance()) {
     QTimer::singleShot(1500, app, [resolvedVpnAdapterIndex, inetAdapterIndex]() {
-      ensureIpv6StrongHost(resolvedVpnAdapterIndex, false);
-      ensureIpv6StrongHost(inetAdapterIndex, false);
+      ensureIpv6StrongHost(resolvedVpnAdapterIndex);
+      ensureIpv6StrongHost(inetAdapterIndex);
     });
     QTimer::singleShot(4000, app, [resolvedVpnAdapterIndex, inetAdapterIndex]() {
-      ensureIpv6StrongHost(resolvedVpnAdapterIndex, false);
-      ensureIpv6StrongHost(inetAdapterIndex, false);
+      ensureIpv6StrongHost(resolvedVpnAdapterIndex);
+      ensureIpv6StrongHost(inetAdapterIndex);
     });
   }
   logger.debug() << "New Network Config Applied || new State:" << stateString();
