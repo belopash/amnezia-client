@@ -97,8 +97,8 @@ class WindowsSplitTunnel final {
       MIB_NOTIFICATION_TYPE notificationType);
   void refreshIpAddresses();
   void stopIpChangeMonitor();
-  static void ensureIpv6StrongHost(int adapterIndex);
-  static void scheduleEnsureIpv6StrongHost(int adapterIndex);
+  static void ensureIpv6StrongHost(int adapterIndex, bool force = false);
+  static void scheduleEnsureIpv6StrongHost(int adapterIndex, bool force = false);
 
   DRIVER_STATE getState();
   QString stateString();

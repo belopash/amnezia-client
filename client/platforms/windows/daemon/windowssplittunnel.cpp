@@ -28,6 +28,7 @@
 #include <QNetworkInterface>
 #include <QProcess>
 #include <QScopeGuard>
+#include <QTimer>
 #include <QUrl>
 
 #pragma region
@@ -357,15 +358,20 @@ VOID WINAPI WindowsSplitTunnel::onIpInterfaceChanged(
 }
 
 // static
-void WindowsSplitTunnel::ensureIpv6StrongHost(int adapterIndex) {
+void WindowsSplitTunnel::ensureIpv6StrongHost(int adapterIndex, bool force) {
   if (adapterIndex <= 0) {
     return;
   }
-  MIB_IPINTERFACE_ROW row;
+  MIB_IPINTERFACE_ROW row = {};
   InitializeIpInterfaceEntry(&row);
+  row.InterfaceLuid.Value = 0;
   row.Family = AF_INET6;
   row.InterfaceIndex = static_cast<NET_IFINDEX>(adapterIndex);
-  if (GetIpInterfaceEntry(&row) != NO_ERROR || !row.WeakHostSend) {
+  DWORD err = GetIpInterfaceEntry(&row);
+  logger.debug() << "ensureIpv6StrongHost adapter:" << adapterIndex
+                 << "force:" << force << "err:" << err
+                 << "weakHostSend:" << static_cast<int>(row.WeakHostSend);
+  if (!force && err == NO_ERROR && !row.WeakHostSend) {
     return;
   }
   int netshRes = QProcess::execute(
@@ -382,14 +388,17 @@ void WindowsSplitTunnel::ensureIpv6StrongHost(int adapterIndex) {
 }
 
 // static
-void WindowsSplitTunnel::scheduleEnsureIpv6StrongHost(int adapterIndex) {
+void WindowsSplitTunnel::scheduleEnsureIpv6StrongHost(int adapterIndex,
+                                                      bool force) {
   if (adapterIndex <= 0) {
     return;
   }
   if (auto* app = QCoreApplication::instance()) {
     QMetaObject::invokeMethod(
-        app, [adapterIndex]() { ensureIpv6StrongHost(adapterIndex); },
+        app, [adapterIndex, force]() { ensureIpv6StrongHost(adapterIndex, force); },
         Qt::QueuedConnection);
+  } else {
+    logger.warning() << "scheduleEnsureIpv6StrongHost: no QCoreApplication instance";
   }
 }
 
@@ -545,8 +554,18 @@ bool WindowsSplitTunnel::start(int inetAdapterIndex, int vpnAdapterIndex) {
   // Disable IPv6 WeakHostSend on both VPN and physical internet interfaces
   // (matching IPv4 strong-host behavior) so split-tunneled apps bound to the
   // physical adapter's global IPv6 route out the physical adapter.
-  ensureIpv6StrongHost(resolvedVpnAdapterIndex);
-  ensureIpv6StrongHost(inetAdapterIndex);
+  ensureIpv6StrongHost(resolvedVpnAdapterIndex, true);
+  ensureIpv6StrongHost(inetAdapterIndex, true);
+  if (auto* app = QCoreApplication::instance()) {
+    QTimer::singleShot(1500, app, [resolvedVpnAdapterIndex, inetAdapterIndex]() {
+      ensureIpv6StrongHost(resolvedVpnAdapterIndex, false);
+      ensureIpv6StrongHost(inetAdapterIndex, false);
+    });
+    QTimer::singleShot(4000, app, [resolvedVpnAdapterIndex, inetAdapterIndex]() {
+      ensureIpv6StrongHost(resolvedVpnAdapterIndex, false);
+      ensureIpv6StrongHost(inetAdapterIndex, false);
+    });
+  }
   logger.debug() << "New Network Config Applied || new State:" << stateString();
   return true;
 }
