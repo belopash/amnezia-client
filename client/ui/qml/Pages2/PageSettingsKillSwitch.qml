@@ -13,6 +13,15 @@ import "../Config"
 PageType {
     id: root
 
+    property bool settingsChanged: false
+
+    Component.onDestruction: {
+        if (root.settingsChanged && ConnectionController.isConnected) {
+            PageController.showNotificationMessage(qsTr("Reconnecting to apply settings..."))
+            ConnectionController.reconnectIfConnected()
+        }
+    }
+
     FlickableType {
         id: flickable
 
@@ -48,7 +57,7 @@ PageType {
                     Layout.fillWidth: true
 
                     visible: GC.isDesktop()
-                    enabled: !ConnectionController.isConnected
+                    enabled: true
 
                     text: qsTr("KillSwitch")
 
@@ -65,11 +74,9 @@ PageType {
                         checked: SettingsController.isKillSwitchEnabled
 
                         onToggled: {
-                            if (!ConnectionController.isConnected) {
+                            if (SettingsController.isKillSwitchEnabled !== checked) {
                                 SettingsController.isKillSwitchEnabled = checked
-                            } else {
-                                PageController.showNotificationMessage(qsTr("KillSwitch settings cannot be changed during an active connection"))
-                                killSwitchSwitch.checked = SettingsController.isKillSwitchEnabled
+                                root.settingsChanged = true
                             }
                         }
                     }
@@ -102,14 +109,17 @@ PageType {
 
                         Layout.fillWidth: true
 
-                        enabled: SettingsController.isKillSwitchEnabled && !ConnectionController.isConnected
+                        enabled: SettingsController.isKillSwitchEnabled
                         checked: !SettingsController.strictKillSwitchEnabled
 
                         text: qsTr("Soft KillSwitch")
                         subtitle: qsTr("Internet access is blocked if the VPN disconnects unexpectedly")
 
                         onClicked: function() {
-                            SettingsController.strictKillSwitchEnabled = false
+                            if (SettingsController.strictKillSwitchEnabled) {
+                                SettingsController.strictKillSwitchEnabled = false
+                                root.settingsChanged = true
+                            }
                         }
                     }
 

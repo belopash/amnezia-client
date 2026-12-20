@@ -20,14 +20,17 @@ import "../Components"
 PageType {
     id: root
 
-    property bool pageEnabled
+    property bool pageEnabled: true
+    property bool settingsChanged: false
 
     Component.onCompleted: {
-        if (ConnectionController.isConnected) {
-            PageController.showNotificationMessage(qsTr("Cannot change split tunneling settings during active connection"))
-            root.pageEnabled = false
-        } else {
-            root.pageEnabled = true
+        root.pageEnabled = true
+    }
+
+    Component.onDestruction: {
+        if (root.settingsChanged && ConnectionController.isConnected) {
+            PageController.showNotificationMessage(qsTr("Reconnecting to apply settings..."))
+            ConnectionController.reconnectIfConnected()
         }
     }
 
@@ -101,7 +104,10 @@ PageType {
 
                     checked: AppSplitTunnelingController.isSplitTunnelingEnabled
 
-                    onToggled: AppSplitTunnelingController.toggleSplitTunneling(checked)
+                    onToggled: {
+                        AppSplitTunnelingController.toggleSplitTunneling(checked)
+                        root.settingsChanged = true
+                    }
                 }
             }
 
@@ -121,6 +127,7 @@ PageType {
                 onActivated: function(index) {
                     if (AppSplitTunnelingController.routeMode !== root.routeModes[index].type) {
                         AppSplitTunnelingController.routeMode = root.routeModes[index].type
+                        root.settingsChanged = true
                     }
                 }
 
@@ -179,6 +186,7 @@ PageType {
 
                     var yesButtonFunction = function() {
                         AppSplitTunnelingController.removeApp(proxyAppSplitTunnelingModel.mapToSource(index))
+                        root.settingsChanged = true
                     }
                     var noButtonFunction = function() {
                     }
@@ -228,6 +236,7 @@ PageType {
                                                                 qsTr("Executable files (*.*)"))
                     if (fileName !== "") {
                         AppSplitTunnelingController.addApp(fileName)
+                        root.settingsChanged = true
                     }
                 } else if (Qt.platform.os === "android"){
                     installedAppDrawer.open()

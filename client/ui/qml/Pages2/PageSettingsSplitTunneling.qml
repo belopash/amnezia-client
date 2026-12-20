@@ -22,17 +22,22 @@ PageType {
 
     property var isServerFromTelegramApi: ServersUiController.isServerFromApi(ServersUiController.defaultServerId)
     
-    property bool pageEnabled
+    property bool pageEnabled: true
+    property bool settingsChanged: false
 
     Component.onCompleted: {
-        if (ConnectionController.isConnected) {
-            PageController.showNotificationMessage(qsTr("Cannot change split tunneling settings during active connection"))
-            root.pageEnabled = false
-        } else if (ServersUiController.isDefaultServerDefaultContainerHasSplitTunneling) {
+        if (ServersUiController.isDefaultServerDefaultContainerHasSplitTunneling) {
             PageController.showNotificationMessage(qsTr("Default server does not support split tunneling function"))
             root.pageEnabled = false
         } else {
             root.pageEnabled = true
+        }
+    }
+
+    Component.onDestruction: {
+        if (root.settingsChanged && ConnectionController.isConnected) {
+            PageController.showNotificationMessage(qsTr("Reconnecting to apply settings..."))
+            ConnectionController.reconnectIfConnected()
         }
     }
 
@@ -124,7 +129,10 @@ PageType {
 
                     checked: IpSplitTunnelingController.isSplitTunnelingEnabled
 
-                    onToggled: IpSplitTunnelingController.toggleSplitTunneling(checked)
+                    onToggled: {
+                        IpSplitTunnelingController.toggleSplitTunneling(checked)
+                        root.settingsChanged = true
+                    }
                 }
             }
 
@@ -144,6 +152,7 @@ PageType {
                 onActivated: function(index) {
                     if (IpSplitTunnelingController.routeMode !== root.routeModes[index].type) {
                         IpSplitTunnelingController.routeMode = root.routeModes[index].type
+                        root.settingsChanged = true
                     }
                 }
 
@@ -192,6 +201,7 @@ PageType {
 
                     var yesButtonFunction = function() {
                         IpSplitTunnelingController.removeSite(proxyIpSplitTunnelingModel.mapToSource(index))
+                        root.settingsChanged = true
                     }
                     var noButtonFunction = function() {}
 
@@ -216,6 +226,7 @@ PageType {
         onAddClicked: function(text) {
             PageController.showBusyIndicator(true)
             IpSplitTunnelingController.addSite(text)
+            root.settingsChanged = true
             PageController.showBusyIndicator(false)
         }
 
@@ -292,6 +303,7 @@ PageType {
                 var yesButtonFunction = function() {
                     PageController.showBusyIndicator(true)
                     IpSplitTunnelingController.removeSites()
+                    root.settingsChanged = true
                     PageController.showBusyIndicator(false)
                 }
                 var noButtonFunction = function() {
@@ -313,6 +325,7 @@ PageType {
     function importSites(fileName, replaceExistingSites) {
         PageController.showBusyIndicator(true)
         IpSplitTunnelingController.importSites(fileName, replaceExistingSites)
+        root.settingsChanged = true
         PageController.showBusyIndicator(false)
     }
 }

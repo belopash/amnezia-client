@@ -20,6 +20,8 @@
 #include <Windows.h>
 #include <psapi.h>
 
+#pragma comment(lib, "iphlpapi.lib")
+
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QNetworkInterface>
@@ -286,8 +288,66 @@ WindowsSplitTunnel::WindowsSplitTunnel(HANDLE driverIO) : m_driver(driverIO) {
 }
 
 WindowsSplitTunnel::~WindowsSplitTunnel() {
+  stopIpChangeMonitor();
   CloseHandle(m_driver);
   uninstallDriver();
+}
+
+void WindowsSplitTunnel::stopIpChangeMonitor() {
+  HANDLE handleToCancel = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    handleToCancel = m_ipChangeHandle;
+    m_ipChangeHandle = nullptr;
+  }
+  if (handleToCancel != nullptr) {
+    CancelMibChangeNotify2(handleToCancel);
+  }
+}
+
+// static
+VOID WINAPI WindowsSplitTunnel::onIpAddressChanged(
+    PVOID callerContext, PMIB_UNICASTIPADDRESS_ROW row,
+    MIB_NOTIFICATION_TYPE notificationType) {
+  Q_UNUSED(notificationType);
+  auto* self = reinterpret_cast<WindowsSplitTunnel*>(callerContext);
+  if (self == nullptr) {
+    return;
+  }
+  if (row != nullptr) {
+    std::lock_guard<std::mutex> lock(self->m_mutex);
+    const auto ifIdx = static_cast<int>(row->InterfaceIndex);
+    if (ifIdx != self->m_inetAdapterIndex && ifIdx != self->m_vpnAdapterIndex) {
+      return;
+    }
+  }
+  self->refreshIpAddresses();
+}
+
+void WindowsSplitTunnel::refreshIpAddresses() {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  if (m_driver == INVALID_HANDLE_VALUE || m_inetAdapterIndex == 0) {
+    return;
+  }
+  const auto state = getState();
+  if (state != STATE_READY && state != STATE_RUNNING) {
+    return;
+  }
+  auto config = generateIPConfiguration(m_inetAdapterIndex, m_vpnAdapterIndex);
+  if (config.empty() || config == m_lastIpConfig) {
+    return;
+  }
+  DWORD bytesReturned = 0;
+  auto ok = DeviceIoControl(m_driver, IOCTL_REGISTER_IP_ADDRESSES, &config[0],
+                            static_cast<DWORD>(config.size()), nullptr, 0,
+                            &bytesReturned, nullptr);
+  if (!ok) {
+    logger.error() << "Failed to refresh split-tunnel IP config. Error:"
+                   << GetLastError();
+    return;
+  }
+  m_lastIpConfig = std::move(config);
+  logger.debug() << "Refreshed split-tunnel IP config on address change";
 }
 
 bool WindowsSplitTunnel::excludeApps(const QStringList& appPaths) {
@@ -367,18 +427,40 @@ bool WindowsSplitTunnel::start(int inetAdapterIndex, int vpnAdapterIndex) {
                    << inetAdapterIndex << "VPN adapter:" << vpnAdapterIndex;
     return false;
   }
-  auto ok = DeviceIoControl(m_driver, IOCTL_REGISTER_IP_ADDRESSES, &config[0],
-                            (DWORD)config.size(), nullptr, 0, &bytesReturned,
-                            nullptr);
-  if (!ok) {
-    logger.error() << "Failed to set Network Config. Error:" << GetLastError();
-    return false;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto ok = DeviceIoControl(m_driver, IOCTL_REGISTER_IP_ADDRESSES, &config[0],
+                              (DWORD)config.size(), nullptr, 0, &bytesReturned,
+                              nullptr);
+    if (!ok) {
+      logger.error() << "Failed to set Network Config. Error:" << GetLastError();
+      return false;
+    }
+    m_inetAdapterIndex = inetAdapterIndex;
+    m_vpnAdapterIndex =
+        vpnAdapterIndex == 0 ? WindowsCommons::VPNAdapterIndex() : vpnAdapterIndex;
+    m_lastIpConfig = std::move(config);
+    if (m_ipChangeHandle == nullptr) {
+      DWORD notifyRes = NotifyUnicastIpAddressChange(
+          AF_UNSPEC, &WindowsSplitTunnel::onIpAddressChanged, this, FALSE,
+          &m_ipChangeHandle);
+      if (notifyRes != NO_ERROR) {
+        logger.warning() << "Failed to register IP address change monitor:"
+                         << notifyRes;
+        m_ipChangeHandle = nullptr;
+      }
+    }
   }
   logger.debug() << "New Network Config Applied || new State:" << stateString();
   return true;
 }
 
 void WindowsSplitTunnel::stop() {
+  stopIpChangeMonitor();
+  std::lock_guard<std::mutex> lock(m_mutex);
+  m_lastIpConfig.clear();
+  m_inetAdapterIndex = 0;
+  m_vpnAdapterIndex = 0;
   DWORD bytesReturned;
   auto ok = DeviceIoControl(m_driver, IOCTL_CLEAR_CONFIGURATION, nullptr, 0,
                             nullptr, 0, &bytesReturned, nullptr);

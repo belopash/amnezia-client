@@ -13,6 +13,14 @@ PageType {
     id: root
 
     property bool isAppSplitTinnelingEnabled: Qt.platform.os === "windows" || Qt.platform.os === "android"
+    property bool settingsChanged: false
+
+    Component.onDestruction: {
+        if (root.settingsChanged && ConnectionController.isConnected) {
+            PageController.showNotificationMessage(qsTr("Reconnecting to apply settings..."))
+            ConnectionController.reconnectIfConnected()
+        }
+    }
 
     FlickableType {
         id: flickable
@@ -66,6 +74,7 @@ PageType {
                         onToggled: function() {
                             if (checked !== SettingsController.isAmneziaDnsEnabled()) {
                                 SettingsController.toggleAmneziaDns(checked)
+                                root.settingsChanged = true
                             }
                         }
                     }

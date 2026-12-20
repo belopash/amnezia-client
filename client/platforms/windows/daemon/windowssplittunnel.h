@@ -9,6 +9,8 @@
 #include <QString>
 #include <QStringList>
 #include <memory>
+#include <mutex>
+#include <vector>
 
 // Note: the ws2tcpip.h import must come before the others.
 // clang-format off
@@ -18,6 +20,7 @@
 #include <ioapiset.h>
 #include <tlhelp32.h>
 #include <windows.h>
+#include <iphlpapi.h>
 
 class WindowsFirewall;
 
@@ -79,6 +82,18 @@ class WindowsSplitTunnel final {
   static bool resetDriver(HANDLE driverIO);
 
   HANDLE m_driver = INVALID_HANDLE_VALUE;
+  HANDLE m_ipChangeHandle = nullptr;
+  int m_inetAdapterIndex = 0;
+  int m_vpnAdapterIndex = 0;
+  std::vector<std::byte> m_lastIpConfig;
+  std::mutex m_mutex;
+
+  static VOID WINAPI onIpAddressChanged(PVOID callerContext,
+                                        PMIB_UNICASTIPADDRESS_ROW row,
+                                        MIB_NOTIFICATION_TYPE notificationType);
+  void refreshIpAddresses();
+  void stopIpChangeMonitor();
+
   DRIVER_STATE getState();
   QString stateString();
 

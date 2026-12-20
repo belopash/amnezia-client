@@ -124,6 +124,27 @@ bool WireguardUtilsWindows::addInterface(const InterfaceConfig& config) {
     return false;
   }
   m_luid = luid.Value;
+
+  // Disable IPv6 WeakHostSend on the VPN tunnel interface (matching IPv4 strong-host
+  // behavior) so split-tunneled apps bound to the physical adapter's global IPv6
+  // address route out the physical adapter instead of falling into the ::/0 tunnel.
+  {
+    MIB_IPINTERFACE_ROW ifaceRow;
+    InitializeIpInterfaceEntry(&ifaceRow);
+    ifaceRow.Family = AF_INET6;
+    ifaceRow.InterfaceLuid = luid;
+    if (GetIpInterfaceEntry(&ifaceRow) == NO_ERROR) {
+      ifaceRow.WeakHostSend = FALSE;
+      DWORD setRes = SetIpInterfaceEntry(&ifaceRow);
+      if (setRes != NO_ERROR) {
+        logger.warning() << "Failed to disable IPv6 WeakHostSend on VPN interface:"
+                         << setRes;
+      } else {
+        logger.debug() << "Disabled IPv6 WeakHostSend on VPN interface";
+      }
+    }
+  }
+
   m_routeMonitor = new WindowsRouteMonitor(luid.Value, this);
 
   if (config.m_killSwitchEnabled) {

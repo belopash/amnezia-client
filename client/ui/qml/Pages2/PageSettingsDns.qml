@@ -116,7 +116,12 @@ PageType {
                     primaryDns.textField.text = SettingsController.primaryDns
                     SettingsController.secondaryDns = "1.0.0.1"
                     secondaryDns.textField.text = SettingsController.secondaryDns
-                    PageController.showNotificationMessage(qsTr("Settings have been reset"))
+                    if (ConnectionController.isConnected) {
+                        PageController.showNotificationMessage(qsTr("Settings reset, reconnecting..."))
+                        ConnectionController.reconnectIfConnected()
+                    } else {
+                        PageController.showNotificationMessage(qsTr("Settings have been reset"))
+                    }
                 }
                 var noButtonFunction = function() {
                 }
@@ -140,13 +145,21 @@ PageType {
                 primaryDns.errorText = ""
                 secondaryDns.errorText = ""
 
+                var changed = false
                 if (primaryDns.textField.text !== SettingsController.primaryDns) {
                     SettingsController.primaryDns = primaryDns.textField.text
+                    changed = true
                 }
                 if (secondaryDns.textField.text !== SettingsController.secondaryDns) {
                     SettingsController.secondaryDns = secondaryDns.textField.text
+                    changed = true
                 }
-                PageController.showNotificationMessage(qsTr("Settings saved"))
+                if (changed && ConnectionController.isConnected) {
+                    PageController.showNotificationMessage(qsTr("Settings saved, reconnecting..."))
+                    ConnectionController.reconnectIfConnected()
+                } else {
+                    PageController.showNotificationMessage(qsTr("Settings saved"))
+                }
             }
         }
     }

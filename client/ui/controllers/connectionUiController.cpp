@@ -1,5 +1,7 @@
 #include "connectionUiController.h"
 
+#include <QTimer>
+
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS) || defined(MACOS_NE)
     #include <QGuiApplication>
 #else
@@ -43,6 +45,19 @@ void ConnectionUiController::openConnection()
 
 void ConnectionUiController::closeConnection()
 {
+    m_pendingReconnect = false;
+    m_connectionController->closeConnection();
+}
+
+void ConnectionUiController::reconnectIfConnected()
+{
+    if (!isConnected() && !isConnectionInProgress()) {
+        return;
+    }
+    if (m_pendingReconnect) {
+        return;
+    }
+    m_pendingReconnect = true;
     m_connectionController->closeConnection();
 }
 
@@ -78,6 +93,10 @@ void ConnectionUiController::onConnectionStateChanged(Vpn::ConnectionState state
     case Vpn::ConnectionState::Disconnected: {
         m_isConnectionInProgress = false;
         m_connectionStateText = tr("Connect");
+        if (m_pendingReconnect) {
+            m_pendingReconnect = false;
+            QTimer::singleShot(300, this, &ConnectionUiController::toggleConnection);
+        }
         break;
     }
     case Vpn::ConnectionState::Disconnecting: {
@@ -91,12 +110,14 @@ void ConnectionUiController::onConnectionStateChanged(Vpn::ConnectionState state
         break;
     }
     case Vpn::ConnectionState::Error: {
+        m_pendingReconnect = false;
         m_isConnectionInProgress = false;
         m_connectionStateText = tr("Connect");
         emit connectionErrorOccurred(getLastConnectionError());
         break;
     }
     case Vpn::ConnectionState::Unknown: {
+        m_pendingReconnect = false;
         m_isConnectionInProgress = false;
         m_connectionStateText = tr("Connect");
         emit connectionErrorOccurred(getLastConnectionError());
