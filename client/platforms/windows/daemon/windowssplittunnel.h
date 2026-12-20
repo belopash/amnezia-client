@@ -8,6 +8,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -83,6 +84,8 @@ class WindowsSplitTunnel final {
 
   HANDLE m_driver = INVALID_HANDLE_VALUE;
   HANDLE m_ipChangeHandle = nullptr;
+  HANDLE m_ipInterfaceChangeHandle = nullptr;
+  std::unique_ptr<QTimer> m_strongHostTimer;
   int m_inetAdapterIndex = 0;
   int m_vpnAdapterIndex = 0;
   std::vector<std::byte> m_lastIpConfig;
@@ -91,6 +94,9 @@ class WindowsSplitTunnel final {
   static VOID WINAPI onIpAddressChanged(PVOID callerContext,
                                         PMIB_UNICASTIPADDRESS_ROW row,
                                         MIB_NOTIFICATION_TYPE notificationType);
+  static VOID WINAPI onIpInterfaceChanged(
+      PVOID callerContext, PMIB_IPINTERFACE_ROW row,
+      MIB_NOTIFICATION_TYPE notificationType);
   void refreshIpAddresses();
   void stopIpChangeMonitor();
   static void ensureIpv6StrongHost(int adapterIndex);

@@ -37,7 +37,7 @@ jobs:
         modules: 'qtremoteobjects qt5compat qtshadertools qthttpserver qtwebsockets'
         dir: ${{ runner.temp }}
         setup-python: 'true'
-        cached: 'true'
+        cache: 'true'
         set-env: 'true'
         aqtversion: '==3.3.0'
         py7zrversion: '==0.22.*'
