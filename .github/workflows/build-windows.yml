@@ -6,6 +6,10 @@ on:
       - 'fix/win-split-tunnel-ipv6'
   workflow_dispatch:
 
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   QT_MIRROR: https://mirrors.ocf.berkeley.edu/qt/
 
@@ -15,7 +19,6 @@ jobs:
 
     env:
       QT_VERSION: 6.10.1
-      QIF_VERSION: 4.7
 
     steps:
     - name: 'Get sources'
@@ -34,7 +37,7 @@ jobs:
         modules: 'qtremoteobjects qt5compat qtshadertools qthttpserver qtwebsockets'
         dir: ${{ runner.temp }}
         setup-python: 'true'
-        tools: 'tools_ifw'
+        cached: 'true'
         set-env: 'true'
         aqtversion: '==3.3.0'
         py7zrversion: '==0.22.*'
@@ -50,13 +53,26 @@ jobs:
       with:
         dotnet-version: '8.0.x'
 
+    - name: 'Cache WiX tools'
+      id: cache-wix
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.dotnet/tools
+          ~/.wix
+        key: wix-4.0.6-${{ runner.os }}
+
     - name: 'Install WiX Toolset'
+      if: steps.cache-wix.outputs.cache-hit != 'true'
       shell: powershell
       run: |
         dotnet tool install --global wix --version 4.0.6
         wix extension add -g WixToolset.UI.wixext/4.0.6
         wix extension add -g WixToolset.Util.wixext/4.0.6
-        wix extension list -g
+
+    - name: 'Set WiX path'
+      shell: powershell
+      run: |
         $wixBinDir = Join-Path $env:USERPROFILE ".dotnet\tools"
         echo "WIX_BIN_DIR=$wixBinDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
@@ -68,13 +84,29 @@ jobs:
     - name: 'Install conan'
       run: pip install "conan==2.28.0"
 
+    - name: 'Cache Conan packages'
+      uses: actions/cache@v4
+      with:
+        path: ~/.conan2
+        key: conan2-${{ runner.os }}-${{ hashFiles('**/conanfile.*') }}
+        restore-keys: |
+          conan2-${{ runner.os }}-
+
+    - name: 'Cache build directory'
+      uses: actions/cache@v4
+      with:
+        path: deploy/build
+        key: build-win-${{ env.QT_VERSION }}-${{ github.sha }}
+        restore-keys: |
+          build-win-${{ env.QT_VERSION }}-
+
     - name: 'Build project'
       shell: cmd
       env:
         QT_INSTALL_DIR: ${{ runner.temp }}
       run: |
         set WIX_ROOT_PATH="${{ env.USERPROFILE }}\.dotnet\tools"
-        deploy\build.bat --installer all
+        deploy\build.bat --installer wix
 
     - name: 'Upload service and client binaries'
       uses: actions/upload-artifact@v7
@@ -89,12 +121,5 @@ jobs:
       uses: actions/upload-artifact@v7
       with:
         path: deploy/build/AmneziaVPN_*_windows_x64.msi
-        archive: false
-        retention-days: 7
-
-    - name: 'Upload IFW installer artifact'
-      uses: actions/upload-artifact@v7
-      with:
-        path: deploy/build/AmneziaVPN_*_windows_x64.exe
         archive: false
         retention-days: 7
